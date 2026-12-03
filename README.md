@@ -57,7 +57,7 @@ appwrite push functions --all --force
      - `version` (integer, min 1, requis)
      - `client_updated_at` (string, taille 40, requis)
 3. **Fonctions Appwrite** (2 fonctions, compatibles plan gratuit) :
-   - `delete-my-account` (dossier `functions/delete-my-account`, runtime `node-22`, execute `users`, clé dynamique avec scopes `users.read`, `users.write`, `rows.read`, `rows.write`).
+   - `delete-my-account` (dossier `functions/delete-my-account`, runtime `node-22`, execute `users`, clé dynamique avec scopes `users.read`, `users.write`, `sessions.write`, `rows.read`, `rows.write`).
    - `enforce-profile-limit` (dossier `functions/enforce-profile-limit`, runtime `node-22`, événement `databases.diang-anglais-db.tables.learner_profiles.rows.*.create`, clé dynamique avec scopes `rows.read`, `rows.write`).
 
 ### 3. Réglages Google Cloud (OAuth2)

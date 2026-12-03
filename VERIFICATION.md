@@ -1,13 +1,13 @@
-# Vérification Diang-Anglais — Isolation de Session Entre Comptes
+# Vérification Diang-Anglais — Correction de la Fonction `delete-my-account`
 
 ## Cause racine identifiée
-1. `handleSignOut` dans `src/App.tsx` appelait `signOut()` mais ne réinitialisait pas le `MultiProfileStore` en mémoire ni le `localStorage`, et les écritures différées (`scheduleSaveMultiProfileStore`) pouvaient encore écrire les données du compte A après déconnexion.
-2. À la connexion au compte B, `mergeProfilesByUpdatedAt` voyait le profil du compte A absent des lignes distantes du compte B et tentait de l'envoyer (`upsertRow`) avec son `rowId` existant appartenant au compte A, déclenchant une erreur Appwrite (permissions document `Role.user(compteA)`) et affichant le statut `"Erreur"` tout en conservant le profil résiduel du compte A.
+1. `functions/delete-my-account/package.json` (et `enforce-profile-limit`) utilisait `node-appwrite@^17.0.0`, version dans laquelle `TablesDB` n'existait pas encore (`TypeError` au chargement du module provoquant un statut `503` dans OpenRuntimes).
+2. Le scope `sessions.write` manquait dans `appwrite.config.json` pour révoquer les sessions actives de l'utilisateur avant suppression, et `logging: false` masquait les journaux d'exécution.
 
 ## Corrections apportées
-- [x] **Déconnexion propre (`src/App.tsx`, `src/lib/storage.ts`)** : `cancelPendingStorageWrites()` annule tout timer/idle callback d'écriture en attente dans `clearAllLocalAccountData()`, et `handleSignOut` réinitialise l'état React global (`store`, `syncStatus`, `pendingLocalImport`, modales, onglet actif, `authUser`, `authStatus`) après `account.deleteSession({ sessionId: 'current' })`.
-- [x] **Isolation par `user_id` à la connexion (`src/lib/sync.ts`, `src/App.tsx`)** : suivi du propriétaire local (`diang-anglais:sync-owner:v1`) via `prepareStoreForAuthenticatedUser` ; toute donnée locale appartenant à un autre `user_id` est purgée avant `syncNow()`, empêchant toute fuite de profil ou collision `upsertRow`.
-- [x] **Tests unitaires (`src/lib/__tests__/authAndSync.test.ts`)** : simulation complète de déconnexion du compte A (`"nomade"`, `150 XP`) puis connexion au compte B (`"boubacar"`, `0 XP`), vérifiant l'absence de fuite et de statut `'error'`.
+- [x] **SDK serveur à jour (`functions/*/package.json`)** : passage à `node-appwrite@^32.6.0` (compatible `TablesDB` et `Users.deleteSessions`).
+- [x] **Permissions & logs (`appwrite.config.json`, `functions/delete-my-account/src/main.js`)** : ajout du scope `sessions.write`, activation de `logging: true`, vérification préalable de `callerUserId` (`x-appwrite-user-id`) et `users.get`, suppression paginée des lignes `learner_profiles`, révocation des sessions (`users.deleteSessions`) avant `users.delete`, et logs détaillés à chaque étape.
+- [x] **Redéploiement Appwrite Cloud** : `appwrite push functions --all --force` réussi pour `delete-my-account` et `enforce-profile-limit` (`latestDeploymentStatus: ready`).
 
 ## Contrôles automatisés
 - `npm test` (`validate-data.js` + `vitest run`) : **10 fichiers de test, 67 tests passés**.

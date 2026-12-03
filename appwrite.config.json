@@ -88,12 +88,13 @@
       "scopes": [
         "users.read",
         "users.write",
+        "sessions.write",
         "rows.read",
         "rows.write"
       ],
       "timeout": 15,
       "enabled": true,
-      "logging": false,
+      "logging": true,
       "entrypoint": "src/main.js",
       "commands": "npm install",
       "path": "functions/delete-my-account"
@@ -112,7 +113,7 @@
       ],
       "timeout": 15,
       "enabled": true,
-      "logging": false,
+      "logging": true,
       "entrypoint": "src/main.js",
       "commands": "npm install",
       "path": "functions/enforce-profile-limit"
