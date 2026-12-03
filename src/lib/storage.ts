@@ -534,12 +534,33 @@ function generateProfileUuid(): string {
   });
 }
 
+export function cancelPendingStorageWrites(): void {
+  if (saveDebounceTimer !== null) {
+    clearTimeout(saveDebounceTimer);
+    saveDebounceTimer = null;
+  }
+  if (
+    saveIdleHandle !== null &&
+    typeof window !== 'undefined' &&
+    typeof (window as Window & { cancelIdleCallback?: (id: number) => void })
+      .cancelIdleCallback === 'function'
+  ) {
+    (window as Window & { cancelIdleCallback: (id: number) => void }).cancelIdleCallback(
+      saveIdleHandle
+    );
+    saveIdleHandle = null;
+  }
+  pendingStoreToSave = null;
+}
+
 export function clearAllLocalAccountData(): void {
+  cancelPendingStorageWrites();
   const keysToClear = [
     STORAGE_KEY,
     MULTI_PROFILE_STORAGE_KEY,
     'diang-anglais:conflict-backups:v1',
     'diang-anglais:sync-meta:v1',
+    'diang-anglais:sync-owner:v1',
     'diang-anglais:audio-settings:v1',
     ...LEGACY_STORAGE_KEYS,
   ];

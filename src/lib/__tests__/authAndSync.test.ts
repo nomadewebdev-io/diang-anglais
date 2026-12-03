@@ -21,6 +21,7 @@ import {
   createLocalProfile,
   MULTI_PROFILE_STORAGE_KEY,
   parseImportedProgressJSON,
+  saveMultiProfileStore,
   serializeProgressJSON,
 } from '../storage';
 import {
@@ -31,6 +32,7 @@ import {
   isUuid,
   loadConflictBackups,
   mergeProfilesByUpdatedAt,
+  prepareStoreForAuthenticatedUser,
   SYNC_DEBOUNCE_MS,
   toRemoteRow,
 } from '../sync';
@@ -389,6 +391,99 @@ describe('auth, synchronisation Appwrite, confidentialité & sécurité', () => 
     expect(window.localStorage.getItem('diang-anglais:v1')).toBeNull();
     expect(window.localStorage.getItem(CONFLICT_BACKUP_STORAGE_KEY)).toBeNull();
     expect(window.localStorage.getItem('diang-anglais:audio-settings:v1')).toBeNull();
+  });
+
+  it('isole strictement les sessions entre compte A ("nomade") et compte B ("boubacar") sans fuite ni erreur de synchronisation', async () => {
+    const adapter = new MemoryBackendAdapter();
+    const userA = '00000000-0000-4000-8000-0000000000aa';
+    const userB = '00000000-0000-4000-8000-0000000000bb';
+
+    adapter.seedSignedInUser({
+      id: userA,
+      email: 'compte-a@example.com',
+      password: 'PasswordA123!',
+      emailVerification: true,
+    });
+    const profileNomade = createLocalProfile('nomade', 'adult');
+    profileNomade.state.xp = 150;
+    await adapter.upsertProfiles(userA, [toRemoteRow(userA, profileNomade)]);
+
+    // Prépare aussi le compte B côté cloud avec "boubacar" à 0 XP
+    const profileBoubacar = createLocalProfile('boubacar', 'adult');
+    profileBoubacar.state.xp = 0;
+    await adapter.upsertProfiles(userB, [toRemoteRow(userB, profileBoubacar)]);
+
+    // 1. Synchronisation du compte A -> store local contient "nomade"
+    let storeA: MultiProfileStore = {
+      version: 2,
+      activeProfileId: '',
+      profiles: [],
+    };
+    const statusesA: SyncStatus[] = [];
+    const prepA = prepareStoreForAuthenticatedUser(userA, storeA);
+    expect(prepA.needsImportPrompt).toBe(false);
+    const ctrlA = createSyncController({
+      userId: userA,
+      adapter,
+      getLocalStore: () => storeA,
+      onMergedStore: (next) => {
+        storeA = next;
+      },
+      onStatusChange: (s) => statusesA.push(s),
+      isOnline: () => true,
+    });
+    const resA = await ctrlA.syncNow();
+    expect(resA).toBe('synced');
+    expect(storeA.profiles).toHaveLength(1);
+    expect(storeA.profiles[0].name).toBe('nomade');
+    expect(storeA.profiles[0].state.xp).toBe(150);
+    ctrlA.dispose();
+
+    // 2. Déconnexion du compte A (suppression session + nettoyage local)
+    await adapter.signOut();
+    expect(await adapter.getSession()).toBeNull();
+    clearAllLocalAccountData();
+    const resetStore: MultiProfileStore = { version: 2, activeProfileId: '', profiles: [] };
+    saveMultiProfileStore(resetStore);
+
+    // 3. Connexion au compte B -> même si un store résiduel du compte A était encore en mémoire,
+    // il est isolé et remplacé uniquement par les données du compte B ("boubacar", 0 XP)
+    const signInB = await adapter.signIn('compte-a@example.com', 'PasswordA123!');
+    expect(signInB.ok).toBe(true);
+    await adapter.signOut();
+    adapter.seedSignedInUser({
+      id: userB,
+      email: 'compte-b@example.com',
+      password: 'PasswordB123!',
+      emailVerification: true,
+    });
+
+    // Simule un résidu de storeA encore en mémoire alors que sync-owner appartient à userA
+    window.localStorage.setItem('diang-anglais:sync-owner:v1', userA);
+    const prepB = prepareStoreForAuthenticatedUser(userB, storeA);
+    expect(prepB.needsImportPrompt).toBe(false);
+    expect(prepB.store.profiles).toHaveLength(0);
+
+    let storeB = prepB.store;
+    const statusesB: SyncStatus[] = [];
+    const ctrlB = createSyncController({
+      userId: userB,
+      adapter,
+      getLocalStore: () => storeB,
+      onMergedStore: (next) => {
+        storeB = next;
+      },
+      onStatusChange: (s) => statusesB.push(s),
+      isOnline: () => true,
+    });
+    const resB = await ctrlB.syncNow();
+    expect(resB).toBe('synced');
+    expect(statusesB).not.toContain('error');
+    expect(storeB.profiles).toHaveLength(1);
+    expect(storeB.profiles[0].name).toBe('boubacar');
+    expect(storeB.profiles[0].state.xp).toBe(0);
+    expect((await adapter.listProfiles(userB)).map((r) => r.name)).toEqual(['boubacar']);
+    ctrlB.dispose();
   });
 
   it('configure Workbox en NetworkOnly pour Appwrite, isole le SDK dans lib/backend/appwrite et n’expose aucune clé serveur ni ancien backend', () => {

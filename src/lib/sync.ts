@@ -5,6 +5,7 @@ import {
 } from './backend';
 import { formatDateISO } from './sm2';
 import {
+  clearAllLocalAccountData,
   MAX_LOCAL_PROFILES,
   migrateAndValidateState,
   saveMultiProfileStore,
@@ -18,6 +19,7 @@ import {
 
 export const SYNC_DEBOUNCE_MS = 5000;
 export const CONFLICT_BACKUP_STORAGE_KEY = 'diang-anglais:conflict-backups:v1';
+export const SYNC_OWNER_STORAGE_KEY = 'diang-anglais:sync-owner:v1';
 const MAX_CONFLICT_BACKUPS = 10;
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -88,6 +90,71 @@ export function hasMeaningfulLocalData(store: MultiProfileStore): boolean {
       Boolean(s.placementResult)
     );
   });
+}
+
+export function getSyncOwnerUserId(): string | null {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return null;
+    return window.localStorage.getItem(SYNC_OWNER_STORAGE_KEY) || null;
+  } catch {
+    return null;
+  }
+}
+
+export function setSyncOwnerUserId(userId: string | null): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    if (userId) {
+      window.localStorage.setItem(SYNC_OWNER_STORAGE_KEY, userId);
+    } else {
+      window.localStorage.removeItem(SYNC_OWNER_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage error
+  }
+}
+
+export function prepareStoreForAuthenticatedUser(
+  userId: string,
+  currentStore: MultiProfileStore
+): { store: MultiProfileStore; needsImportPrompt: boolean } {
+  const currentOwner = getSyncOwnerUserId();
+  if (currentOwner && currentOwner !== userId) {
+    // Les données locales appartiennent à un autre compte : on les isole et on repart proprement
+    clearAllLocalAccountData();
+    const emptyStore: MultiProfileStore = {
+      version: currentStore.version || 2,
+      activeProfileId: '',
+      profiles: [],
+    };
+    saveMultiProfileStore(emptyStore);
+    setSyncOwnerUserId(userId);
+    return { store: emptyStore, needsImportPrompt: false };
+  }
+
+  let alreadyCheckedImport = false;
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      alreadyCheckedImport =
+        window.localStorage.getItem(`diang-anglais:import-checked:${userId}`) === 'done';
+    }
+  } catch {
+    alreadyCheckedImport = true;
+  }
+
+  if (!currentOwner && !alreadyCheckedImport && hasMeaningfulLocalData(currentStore)) {
+    return { store: currentStore, needsImportPrompt: true };
+  }
+
+  setSyncOwnerUserId(userId);
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(`diang-anglais:import-checked:${userId}`, 'done');
+    }
+  } catch {
+    // Ignore storage error
+  }
+  return { store: currentStore, needsImportPrompt: false };
 }
 
 export function loadConflictBackups(): ConflictBackupEntry[] {
@@ -306,6 +373,7 @@ export function createSyncController(options: SyncControllerOptions): SyncContro
         }
 
         saveMultiProfileStore(mergedStore);
+        setSyncOwnerUserId(userId);
         onMergedStore(mergedStore);
         onStatusChange('synced');
         return 'synced' as SyncStatus;

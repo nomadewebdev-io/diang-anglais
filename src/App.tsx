@@ -82,7 +82,8 @@ import {
 } from './lib/backend';
 import {
   createSyncController,
-  hasMeaningfulLocalData,
+  prepareStoreForAuthenticatedUser,
+  setSyncOwnerUserId,
   SyncController,
 } from './lib/sync';
 import {
@@ -233,12 +234,13 @@ export function App(): React.ReactElement {
       return;
     }
 
-    const importFlagKey = `diang-anglais:import-checked:${authUser.id}`;
-    let alreadyCheckedImport = false;
-    try {
-      alreadyCheckedImport = window.localStorage.getItem(importFlagKey) === 'done';
-    } catch {
-      alreadyCheckedImport = true;
+    const prepared = prepareStoreForAuthenticatedUser(
+      authUser.id,
+      storeRef.current
+    );
+    if (prepared.store !== storeRef.current) {
+      storeRef.current = prepared.store;
+      setStore(prepared.store);
     }
 
     const controller = createSyncController({
@@ -246,6 +248,7 @@ export function App(): React.ReactElement {
       adapter: getBackendAdapter(),
       getLocalStore: () => storeRef.current,
       onMergedStore: (merged) => {
+        storeRef.current = merged;
         setStore(merged);
       },
       onStatusChange: (nextStatus) => {
@@ -254,14 +257,10 @@ export function App(): React.ReactElement {
     });
     syncControllerRef.current = controller;
 
-    if (!alreadyCheckedImport && hasMeaningfulLocalData(storeRef.current)) {
+    if (prepared.needsImportPrompt) {
       setPendingLocalImport(true);
     } else {
-      try {
-        window.localStorage.setItem(importFlagKey, 'done');
-      } catch {
-        // Ignore storage error
-      }
+      setPendingLocalImport(false);
       void controller.syncNow();
     }
 
@@ -326,6 +325,7 @@ export function App(): React.ReactElement {
     } catch {
       // Ignore storage error
     }
+    setSyncOwnerUserId(authUser.id);
     setPendingLocalImport(false);
     void syncControllerRef.current?.syncNow();
   };
@@ -343,6 +343,8 @@ export function App(): React.ReactElement {
       profiles: [],
     };
     saveMultiProfileStore(emptyStore);
+    setSyncOwnerUserId(authUser.id);
+    storeRef.current = emptyStore;
     setStore(emptyStore);
     setPendingLocalImport(false);
     void syncControllerRef.current?.syncNow();
@@ -352,7 +354,20 @@ export function App(): React.ReactElement {
     syncControllerRef.current?.dispose();
     syncControllerRef.current = null;
     await getBackendAdapter().signOut();
+    clearAllLocalAccountData();
+    const emptyStore: MultiProfileStore = {
+      version: 2,
+      activeProfileId: '',
+      profiles: [],
+    };
+    storeRef.current = emptyStore;
+    setStore(emptyStore);
+    setSyncStatus('synced');
+    setPendingLocalImport(false);
     setIsSettingsOpen(false);
+    setIsProfileSwitcherOpen(false);
+    setPendingGateAction(null);
+    setActiveTab('today');
     setAuthUser(null);
     setAuthStatus('signed_out');
   };
